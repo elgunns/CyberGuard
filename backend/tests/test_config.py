@@ -37,6 +37,27 @@ def test_reads_values_from_dotenv_file(tmp_path: Path):
     assert settings.log_level == "DEBUG"
 
 
+def test_reads_telegram_settings_and_cooldown_from_environment():
+    settings = load_settings(env_file=None, environ={
+        "DATABASE_URL": VALID_URL,
+        "TELEGRAM_BOT_TOKEN": "bot-token-for-test",
+        "TELEGRAM_CHAT_ID": "-1001234567890",
+        "ALERT_COOLDOWN_SECONDS": "600",
+    })
+    assert settings.telegram_bot_token == "bot-token-for-test"
+    assert settings.telegram_chat_id == "-1001234567890"
+    assert settings.alert_cooldown_seconds == 600
+    assert "bot-token-for-test" not in repr(settings)
+
+
+def test_alert_cooldown_must_be_a_positive_integer():
+    with pytest.raises(ConfigError, match="ALERT_COOLDOWN_SECONDS"):
+        load_settings(env_file=None, environ={
+            "DATABASE_URL": VALID_URL,
+            "ALERT_COOLDOWN_SECONDS": "0",
+        })
+
+
 def test_environment_variable_overrides_dotenv_file(tmp_path: Path):
     env_file = tmp_path / ".env"
     env_file.write_text("DATABASE_URL=postgresql://from-file/db\n", encoding="utf-8")

@@ -27,6 +27,9 @@ class Settings:
     test_database_url: Optional[str] = field(default=None, repr=False)
     log_dir: Path = DEFAULT_LOG_DIR
     log_level: str = "INFO"
+    telegram_bot_token: Optional[str] = field(default=None, repr=False)
+    telegram_chat_id: Optional[str] = field(default=None, repr=False)
+    alert_cooldown_seconds: int = 600
 
 
 def _clean(values: Mapping[str, Optional[str]], name: str) -> Optional[str]:
@@ -35,6 +38,16 @@ def _clean(values: Mapping[str, Optional[str]], name: str) -> Optional[str]:
     if value is None or not value.strip():
         return None
     return value.strip()
+
+
+def _positive_int(values: Mapping[str, Optional[str]], name: str, default: int) -> int:
+    """Read a positive integer setting or return its default."""
+    raw = _clean(values, name)
+    if raw is None:
+        return default
+    if not raw.isdigit() or int(raw) < 1:
+        raise ConfigError(f"{name} must be a whole number greater than 0.")
+    return int(raw)
 
 
 def load_settings(
@@ -74,9 +87,14 @@ def load_settings(
     log_dir_value = _clean(values, "LOG_DIR")
     log_dir = Path(log_dir_value) if log_dir_value else DEFAULT_LOG_DIR
 
+    cooldown_seconds = _positive_int(values, "ALERT_COOLDOWN_SECONDS", 600)
+
     return Settings(
         database_url=database_url,
         test_database_url=_clean(values, "TEST_DATABASE_URL"),
         log_dir=log_dir,
         log_level=log_level,
+        telegram_bot_token=_clean(values, "TELEGRAM_BOT_TOKEN"),
+        telegram_chat_id=_clean(values, "TELEGRAM_CHAT_ID"),
+        alert_cooldown_seconds=cooldown_seconds,
     )
