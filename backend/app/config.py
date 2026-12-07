@@ -1,7 +1,7 @@
 """Settings read from environment variables and a local .env file.
 
 Environment variables win over values in .env. Secrets are never printed:
-the database URL is hidden from the repr of Settings.
+the database URL and the Gemini API key are hidden from the repr of Settings.
 """
 import os
 from dataclasses import dataclass, field
@@ -13,6 +13,10 @@ from dotenv import dotenv_values
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
 DEFAULT_LOG_DIR = PROJECT_ROOT / "logs"
+DEFAULT_UPLOAD_DIR = PROJECT_ROOT / "uploads" / "tmp"
+DEFAULT_MAX_UPLOAD_MB = 5
+DEFAULT_AI_TIMEOUT_SECONDS = 20  # FR-21: no answer within 20 seconds counts as a failure
+DEFAULT_ALERT_COOLDOWN_SECONDS = 600
 ALLOWED_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 POSTGRES_URL_PREFIXES = ("postgresql://", "postgres://")
 
@@ -27,9 +31,21 @@ class Settings:
     test_database_url: Optional[str] = field(default=None, repr=False)
     log_dir: Path = DEFAULT_LOG_DIR
     log_level: str = "INFO"
+    max_upload_mb: int = DEFAULT_MAX_UPLOAD_MB
+    upload_dir: Path = DEFAULT_UPLOAD_DIR
+    # Gemini (Phase 9). No default model in code (D-06): it comes from GEMINI_MODEL.
+    gemini_api_key: Optional[str] = field(default=None, repr=False)
+    gemini_model: Optional[str] = None
+    ai_timeout_seconds: int = DEFAULT_AI_TIMEOUT_SECONDS
+    # Telegram (Phase 10). Keep credentials out of Settings repr and all logs.
     telegram_bot_token: Optional[str] = field(default=None, repr=False)
     telegram_chat_id: Optional[str] = field(default=None, repr=False)
-    alert_cooldown_seconds: int = 600
+    alert_cooldown_seconds: int = DEFAULT_ALERT_COOLDOWN_SECONDS
+
+    @property
+    def max_upload_bytes(self) -> int:
+        """Upload limit in bytes (D-13: 5 x 1024 x 1024 when MAX_UPLOAD_MB is 5)."""
+        return self.max_upload_mb * 1024 * 1024
 
 
 def _clean(values: Mapping[str, Optional[str]], name: str) -> Optional[str]:
@@ -38,16 +54,6 @@ def _clean(values: Mapping[str, Optional[str]], name: str) -> Optional[str]:
     if value is None or not value.strip():
         return None
     return value.strip()
-
-
-def _positive_int(values: Mapping[str, Optional[str]], name: str, default: int) -> int:
-    """Read a positive integer setting or return its default."""
-    raw = _clean(values, name)
-    if raw is None:
-        return default
-    if not raw.isdigit() or int(raw) < 1:
-        raise ConfigError(f"{name} must be a whole number greater than 0.")
-    return int(raw)
 
 
 def load_settings(
@@ -87,14 +93,34 @@ def load_settings(
     log_dir_value = _clean(values, "LOG_DIR")
     log_dir = Path(log_dir_value) if log_dir_value else DEFAULT_LOG_DIR
 
-    cooldown_seconds = _positive_int(values, "ALERT_COOLDOWN_SECONDS", 600)
+    max_upload_mb = _positive_int(values, "MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB)
+
+    upload_dir_value = _clean(values, "UPLOAD_DIR")
+    upload_dir = Path(upload_dir_value) if upload_dir_value else DEFAULT_UPLOAD_DIR
 
     return Settings(
         database_url=database_url,
         test_database_url=_clean(values, "TEST_DATABASE_URL"),
         log_dir=log_dir,
         log_level=log_level,
+        max_upload_mb=max_upload_mb,
+        upload_dir=upload_dir,
+        gemini_api_key=_clean(values, "GEMINI_API_KEY"),
+        gemini_model=_clean(values, "GEMINI_MODEL"),
+        ai_timeout_seconds=_positive_int(values, "AI_TIMEOUT_SECONDS", DEFAULT_AI_TIMEOUT_SECONDS),
         telegram_bot_token=_clean(values, "TELEGRAM_BOT_TOKEN"),
         telegram_chat_id=_clean(values, "TELEGRAM_CHAT_ID"),
-        alert_cooldown_seconds=cooldown_seconds,
+        alert_cooldown_seconds=_positive_int(
+            values, "ALERT_COOLDOWN_SECONDS", DEFAULT_ALERT_COOLDOWN_SECONDS
+        ),
     )
+
+
+def _positive_int(values: Mapping[str, Optional[str]], name: str, default: int) -> int:
+    """Read a whole number greater than zero, or use the default when it is not set."""
+    raw = _clean(values, name)
+    if raw is None:
+        return default
+    if not raw.isdigit() or int(raw) < 1:
+        raise ConfigError(f"{name} must be a whole number greater than 0.")
+    return int(raw)
